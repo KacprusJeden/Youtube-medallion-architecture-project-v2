@@ -149,7 +149,7 @@ def get_scd2_closes(gold_table: DeltaTable, date_of_data: Column) -> DataFrame:
     try:
         closes_df = (
             gold_table.toDF()
-            .filter(col("valid_from") >= date_of_data)
+            .filter(col("valid_from") > date_of_data)
             .groupBy(*cols)
             .agg(min("valid_from").alias("next_val"))
             .cache()

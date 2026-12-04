@@ -222,28 +222,28 @@ def load_youtube_statistics_reload_date(stage: DataFrame, target_table: str, dat
 
     scd2_closes = fg.get_scd2_closes(gold_table, date_of_data)
 
+    join_condition = reduce(
+        and_, [F.col(f"t.{key}").eqNullSafe(F.col(f"r.{key}")) for key in keys]
+    )
+
     reload_df = (
-        stage.alias("s")
-        .join(scd2_closes.alias("g"), on=keys, how="left")
+        stage.alias("t")
+        .join(scd2_closes.alias("r"), on=join_condition, how="left")
         .withColumns({
-            "valid_to": F.date_sub(F.col("g.next_val"), 1),
-            "is_current": F.col("g.next_val").isNull(),
+            "valid_to": F.date_sub(F.col("r.next_val"), 1),
+            "is_current": F.col("r.next_val").isNull(),
         })
         .drop("next_val")
         .select(
-            F.col("valid_from"), F.col("valid_to"), F.col("run_id"),
-            F.col("hk_channel"), F.col("hk_video"), F.col("hk_comment"),
-            F.col("channel_name"), F.col("custom_url"), F.col("description"), F.col("channel_publish_date"),
-            F.col("video_publish_date"), F.col("video_title"), F.col("video_description"),
-            F.col("video_category_id"), F.col("video_duration"), F.col("video_caption"), F.col("video_dflt_language"),
-            F.col("video_dflt_audio_language"), F.col("comment_text"),
-            F.col("comment_author"), F.col("comment_publish_date"), F.col("comment_update_date"),
-            F.col("is_public"), F.col("can_reply"), F.col("is_current"), F.col("hash_diff")
+            F.col("valid_from"), F.col("valid_to"), F.col("t.run_id"),
+            F.col("t.hk_channel"), F.col("t.hk_video"), F.col("t.hk_comment"),
+            F.col("t.channel_name"), F.col("t.custom_url"), F.col("t.description"), F.col("t.channel_publish_date"),
+            F.col("t.video_publish_date"), F.col("t.video_title"), F.col("t.video_description"),
+            F.col("t.video_category_id"), F.col("t.video_duration"), F.col("t.video_caption"), F.col("t.video_dflt_language"),
+            F.col("t.video_dflt_audio_language"), F.col("t.comment_text"),
+            F.col("t.comment_author"), F.col("t.comment_publish_date"), F.col("t.comment_update_date"),
+            F.col("t.is_public"), F.col("t.can_reply"), F.col("is_current"), F.col("t.hash_diff")
         )
-    )
-
-    join_condition = reduce(
-        and_, [F.col(f"t.{key}").eqNullSafe(F.col(f"r.{key}")) for key in keys]
     )
 
     (
@@ -259,19 +259,19 @@ def load_youtube_statistics_reload_date(stage: DataFrame, target_table: str, dat
         .whenMatchedUpdate(
             set={
                 "valid_to": "r.valid_to",
-                "is_current": "r.valid_to IS NULL",
-                "hash_diff": "r.hash_diff"
+                "is_current": "r.valid_to IS NULL"
             }
         )
         .execute()
     )
 
+    gold_table.delete(f"valid_from = CAST('{_date_of_data}' AS DATE)")
+
     (
         reload_df.write
         .format("delta")
-        .mode("overwrite")
-        .option("replaceWhere", f"valid_from = CAST('{_date_of_data}' AS DATE)")
-        .option("overwriteSchema", "true")
+        .mode("append")
+        .option("mergeSchema", "false")
         .saveAsTable(target_table)
     )
 
@@ -371,6 +371,7 @@ def main():
     _mode = args.mode
 
     task_name = f"gold_yt_statistics"
+    pipeline_name = "load_youtube_data"
 
     _date_of_data_ = fg.get_date_of_data(_date_of_data) if _mode not in ["full", "reload"] else None
 
@@ -399,10 +400,13 @@ def main():
         load_youtube_num_statistics(stg_silver_current, NUM_STATISTICS_TABLE, _mode, _date_of_data_, _run_id)
 
         log.log_end_step(task_name, "success")
-
-    except Exception as e:
-        log.log_end_step(task_name, "failed", e)
-        raise e
+        log.log_end_pipeline(pipeline_name, "success")
+        log.flush_logs_to_adls(task_name)
+    except Exception as error:
+        log.log_end_step(task_name, "failed", error)
+        log.log_end_pipeline(pipeline_name, "failed", error)
+        log.flush_logs_to_adls(task_name)
+        raise
     
 
 if __name__ == "__main__":
